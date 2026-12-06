@@ -14,7 +14,7 @@
     "digital"
   ],
   "created": "2026-04-20T01:20:51Z",
-  "updated": "2026-04-20T01:20:51Z",
+  "updated": "2026-12-06T22:09:23Z",
   "source": {
     "type": "git",
     "url": "https://github.com/lowRISC/opentitan",
@@ -50,43 +50,11 @@
       "description": "Active-low reset signal"
     },
     {
-      "type": "bus",
-      "direction": "slave",
-      "protocol": "TL-UL",
-      "port": "tl_i",
-      "width": 32,
-      "description": "TileLink UL host-to-device interface"
-    },
-    {
-      "type": "bus",
-      "direction": "master",
-      "protocol": "TL-UL",
-      "port": "tl_o",
-      "width": 32,
-      "description": "TileLink UL device-to-host interface"
-    },
-    {
-      "type": "data",
-      "direction": "output",
-      "protocol": "custom",
-      "port": "reg2hw",
-      "width": 32,
-      "description": "DMA register-to-hardware interface for write operations"
-    },
-    {
-      "type": "data",
-      "direction": "input",
-      "protocol": "custom",
-      "port": "hw2reg",
-      "width": 32,
-      "description": "DMA hardware-to-register interface for read operations"
-    },
-    {
       "type": "data",
       "direction": "input",
       "protocol": "custom",
       "port": "racl_policies_i",
-      "width": 63,
+      "width": 4,
       "description": "RACL policy vector input"
     },
     {
@@ -94,16 +62,158 @@
       "direction": "output",
       "protocol": "custom",
       "port": "racl_error_o",
-      "width": 1,
+      "width": 37,
       "description": "RACL error log output"
     },
     {
       "type": "interrupt",
       "direction": "output",
-      "protocol": "custom",
-      "port": "intg_err_o",
+      "protocol": "level",
+      "port": "intr_dma_done_o",
       "width": 1,
-      "description": "Integrity check error output"
+      "description": "DMA operation has been completed. (status interrupt)"
+    },
+    {
+      "type": "interrupt",
+      "direction": "output",
+      "protocol": "level",
+      "port": "intr_dma_chunk_done_o",
+      "width": 1,
+      "description": "Indicates the transfer of a single chunk has been completed. (status interrupt)"
+    },
+    {
+      "type": "interrupt",
+      "direction": "output",
+      "protocol": "level",
+      "port": "intr_dma_error_o",
+      "width": 1,
+      "description": "DMA error has occurred. DMA_STATUS.error_code register shows the details. (status interrupt)"
+    },
+    {
+      "name": "scanmode_i",
+      "type": "signal",
+      "direction": "input",
+      "description": "Scan mode (test)",
+      "signals": [
+        {
+          "name": "scanmode_i",
+          "direction": "input",
+          "width": 4
+        }
+      ]
+    },
+    {
+      "name": "alerts",
+      "type": "alert",
+      "protocol": "prim_alert",
+      "description": "Alert senders: fatal_fault",
+      "signals": [
+        {
+          "name": "alert_rx_i",
+          "direction": "input",
+          "width": 4
+        },
+        {
+          "name": "alert_tx_o",
+          "direction": "output",
+          "width": 2
+        }
+      ]
+    },
+    {
+      "name": "lsio_trigger",
+      "type": "signal",
+      "protocol": "dma_pkg::lsio_trigger",
+      "description": "uni rcv",
+      "signals": [
+        {
+          "name": "lsio_trigger_i",
+          "direction": "input",
+          "width": 11
+        }
+      ]
+    },
+    {
+      "name": "sys",
+      "type": "signal",
+      "protocol": "dma_pkg::sys",
+      "description": "SoC System Bus (requests and responses), synchronous",
+      "signals": [
+        {
+          "name": "sys_i",
+          "direction": "input",
+          "width": 40
+        },
+        {
+          "name": "sys_o",
+          "direction": "output",
+          "width": 184
+        }
+      ]
+    },
+    {
+      "name": "ctn_tl_h2d",
+      "type": "signal",
+      "protocol": "tlul_pkg::tl_h2d",
+      "description": "TL-UL host port for egress into CTN (request part), synchronous",
+      "signals": [
+        {
+          "name": "ctn_tl_h2d_o",
+          "direction": "output",
+          "width": 109
+        }
+      ]
+    },
+    {
+      "name": "ctn_tl_d2h",
+      "type": "signal",
+      "protocol": "tlul_pkg::tl_d2h",
+      "description": "TL-UL host port for egress into CTN (response part), synchronous",
+      "signals": [
+        {
+          "name": "ctn_tl_d2h_i",
+          "direction": "input",
+          "width": 66
+        }
+      ]
+    },
+    {
+      "name": "host_tl_h",
+      "type": "bus",
+      "protocol": "TL-UL",
+      "direction": "master",
+      "description": "TL-UL host port",
+      "signals": [
+        {
+          "name": "host_tl_h_i",
+          "direction": "input",
+          "width": 66
+        },
+        {
+          "name": "host_tl_h_o",
+          "direction": "output",
+          "width": 109
+        }
+      ]
+    },
+    {
+      "name": "tl_d",
+      "type": "bus",
+      "protocol": "TL-UL",
+      "direction": "slave",
+      "description": "TL-UL device port",
+      "signals": [
+        {
+          "name": "tl_d_i",
+          "direction": "input",
+          "width": 109
+        },
+        {
+          "name": "tl_d_o",
+          "direction": "output",
+          "width": 66
+        }
+      ]
     }
   ],
   "parameters": [
@@ -152,39 +262,32 @@
   },
   "dependencies": [
     {
-      "name": "tlul_pkg",
-      "type": "bus",
-      "description": "TileLink UL protocol package"
+      "name": "opentitan-prim",
+      "type": "ip",
+      "fileset": "rtl"
     },
     {
-      "name": "dma_reg_pkg",
-      "type": "library",
-      "description": "DMA register package containing register definitions and types"
+      "name": "opentitan-tlul",
+      "type": "ip",
+      "fileset": "lowrisc:tlul:adapter_host"
     },
     {
-      "name": "prim_assert",
-      "type": "library",
-      "description": "Primitive assertion library for OpenTitan"
+      "name": "opentitan-tlul",
+      "type": "ip",
+      "fileset": "lowrisc:tlul:headers"
     },
     {
-      "name": "prim_reg_we_check",
-      "type": "library",
-      "description": "Primitive module for write enable checking"
+      "name": "opentitan-tlul",
+      "type": "ip",
+      "fileset": "rtl"
     },
     {
-      "name": "tlul_adapter_reg",
-      "type": "bus",
-      "description": "TileLink UL adapter for register interface"
+      "name": "lowrisc:prim:clock_gating",
+      "type": "virtual"
     },
     {
-      "name": "tlul_cmd_intg_chk",
-      "type": "library",
-      "description": "TileLink UL command integrity checker"
-    },
-    {
-      "name": "tlul_rsp_intg_gen",
-      "type": "library",
-      "description": "TileLink UL response integrity generator"
+      "name": "lowrisc:virtual_constants:top_racl_pkg",
+      "type": "virtual"
     }
   ],
   "test": {
@@ -1694,5 +1797,34 @@
         }
       ]
     }
-  ]
+  ],
+  "filesets": {
+    "rtl": {
+      "type": "rtl",
+      "files": [
+        "rtl/dma_reg_top.sv",
+        "rtl/dma.sv"
+      ],
+      "depends": [
+        "opentitan-prim",
+        "lowrisc:prim:clock_gating",
+        "lowrisc:tlul:headers",
+        "lowrisc:tlul:adapter_host",
+        "opentitan-tlul",
+        "lowrisc:ip:dma_pkg",
+        "lowrisc:virtual_constants:top_racl_pkg"
+      ]
+    },
+    "lowrisc:ip:dma_pkg": {
+      "type": "rtl",
+      "files": [
+        "rtl/dma_reg_pkg.sv",
+        "rtl/dma_pkg.sv"
+      ],
+      "depends": [
+        "lowrisc:virtual_constants:top_racl_pkg"
+      ]
+    }
+  },
+  "top_module": "dma"
 }
