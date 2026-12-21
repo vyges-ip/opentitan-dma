@@ -611,6 +611,23 @@ module dma
     endcase
   end
 
+  // Start and size of the OT internal buffer that the DMA-enabled memory range must hold
+  logic [32:0]                     src_range_start, dst_range_start;
+  logic [TRANSFER_BYTES_WIDTH-1:0] src_range_size, dst_range_size;
+
+  // Whether any of the `size` bytes from `start` lies outside the DMA-enabled memory range, whose
+  // base and limit are both inclusive. OT internal addresses have 32 bits, and one more bit catches
+  // a transfer that continues past the end of the address space. If `start` is not above the limit,
+  // the sum cannot overflow.
+  function automatic logic outside_enabled_range(logic [32:0]                     start,
+                                                 logic [TRANSFER_BYTES_WIDTH-1:0] size,
+                                                 logic [31:0]                     base,
+                                                 logic [31:0]                     limit);
+    return (start < 33'(base)) ||
+           (start > 33'(limit)) ||
+           (start + 33'(size) > 33'(limit) + 1'b1);
+  endfunction
+
   always_comb begin
     ctrl_state_d = ctrl_state_q;
 
@@ -627,6 +644,11 @@ module dma
     capture_addr = 1'b0;
     src_addr_d   = '0;
     dst_addr_d   = '0;
+
+    src_range_start = '0;
+    src_range_size  = '0;
+    dst_range_start = '0;
+    dst_range_size  = '0;
 
     capture_be   = '0;
     req_src_be_d = '0;
@@ -789,8 +811,9 @@ module dma
               (chunk_byte_q == '0 && reg2hw.src_config.wrap.q == AddrWrapChunk)) begin
             src_addr_d = {reg2hw.src_addr_hi.q, reg2hw.src_addr_lo.q};
           end else begin
-            // Advance from the previous transaction within this chunk
-            src_addr_d = src_addr_q + SYS_ADDR_WIDTH'(transfer_width_d);
+            // Advance past the previous transaction by its own width: in linear mode it may
+            // end the previous chunk, before software changed TRANSFER_WIDTH
+            src_addr_d = src_addr_q + SYS_ADDR_WIDTH'(transfer_width_q);
           end
 
           // Use start address on first byte of transaction
@@ -801,8 +824,9 @@ module dma
               (chunk_byte_q == '0 && reg2hw.dst_config.wrap.q == AddrWrapChunk)) begin
             dst_addr_d = {reg2hw.dst_addr_hi.q, reg2hw.dst_addr_lo.q};
           end else begin
-            // Advance from the previous transaction within this chunk
-            dst_addr_d = dst_addr_q + SYS_ADDR_WIDTH'(transfer_width_d);
+            // Advance past the previous transaction by its own width: in linear mode it may
+            // end the previous chunk, before software changed TRANSFER_WIDTH
+            dst_addr_d = dst_addr_q + SYS_ADDR_WIDTH'(transfer_width_q);
           end
 
           unique case (transfer_width_d)
@@ -842,7 +866,13 @@ module dma
           // Error checking. An invalid configuration triggers one or more errors
           // and does not start the DMA transfer
           if ((reg2hw.chunk_data_size.q == '0) ||         // No empty transactions
-              (reg2hw.total_data_size.q == '0)) begin     // No empty transactions
+              // No bytes left: the total is zero, or software continues a transfer that has
+              // already moved all of them, and a transaction would still enable byte lanes.
+              (transfer_byte_q >= reg2hw.total_data_size.q) ||
+              // Rounded up to whole transactions, the total size must fit the byte counters, or
+              // they wrap and the transfer does not stop.
+              (reg2hw.total_data_size.q > {TRANSFER_BYTES_WIDTH{1'b1}} -
+                                          TRANSFER_BYTES_WIDTH'(transfer_width_d - 3'd1))) begin
             next_error[DmaSizeErr] = 1'b1;
           end
 
@@ -872,46 +902,55 @@ module dma
             next_error[DmaBaseLimitErr] = 1'b1;
           end
 
+          // Check the addresses of this transaction rather than the address registers: in linear
+          // mode a chunk continues from the previous transaction, and software may change
+          // TRANSFER_WIDTH between chunks.
           // In 4-byte transfers, source and destination address must be 4-byte aligned
-          if (reg2hw.transfer_width.q == DmaXfer4BperTxn && |reg2hw.src_addr_lo.q[1:0]) begin
+          if (reg2hw.transfer_width.q == DmaXfer4BperTxn && |src_addr_d[1:0]) begin
             next_error[DmaSrcAddrErr] = 1'b1;
           end
-          if (reg2hw.transfer_width.q == DmaXfer4BperTxn && |reg2hw.dst_addr_lo.q[1:0]) begin
+          if (reg2hw.transfer_width.q == DmaXfer4BperTxn && |dst_addr_d[1:0]) begin
             next_error[DmaDstAddrErr] = 1'b1;
           end
 
           // In 2-byte transfers, source and destination address must be 2-byte aligned
-          if (reg2hw.transfer_width.q == DmaXfer2BperTxn && reg2hw.src_addr_lo.q[0]) begin
+          if (reg2hw.transfer_width.q == DmaXfer2BperTxn && src_addr_d[0]) begin
             next_error[DmaSrcAddrErr] = 1'b1;
           end
-          if (reg2hw.transfer_width.q == DmaXfer2BperTxn &&
-              reg2hw.dst_addr_lo.q[0]) begin
+          if (reg2hw.transfer_width.q == DmaXfer2BperTxn && dst_addr_d[0]) begin
             next_error[DmaDstAddrErr] = 1'b1;
           end
 
-          // If data from the SOC system bus or the control bus is transferred
-          // to the OT internal memory, we must check if the destination address range falls into
-          // the DMA enabled memory region.
+          // Every byte of OT internal memory that the rest of a transfer to or from the SoC touches
+          // must lie within the DMA-enabled memory range. Chunks restart at the programmed address
+          // when wrapping. Otherwise the rest follows the address of this transaction, which the
+          // address registers do not track in linear mode. Software may rewrite the registers
+          // between chunks, so check before every transaction. The upper bits of an OT internal
+          // address must be zero, which is checked below.
+          if (reg2hw.dst_config.wrap.q) begin
+            dst_range_start = {reg2hw.dst_addr_hi.q[0], reg2hw.dst_addr_lo.q};
+            dst_range_size  = reg2hw.chunk_data_size.q;
+          end else begin
+            dst_range_start = dst_addr_d[32:0];
+            dst_range_size  = transfer_remaining_bytes;
+          end
+          if (reg2hw.src_config.wrap.q) begin
+            src_range_start = {reg2hw.src_addr_hi.q[0], reg2hw.src_addr_lo.q};
+            src_range_size  = reg2hw.chunk_data_size.q;
+          end else begin
+            src_range_start = src_addr_d[32:0];
+            src_range_size  = transfer_remaining_bytes;
+          end
           if ((src_asid inside {SocControlAddr, SocSystemAddr}) && (dst_asid == OtInternalAddr) &&
-              // Out-of-bound check
-              ((reg2hw.dst_addr_lo.q > control_q.enabled_memory_range_limit) ||
-                (reg2hw.dst_addr_lo.q < control_q.enabled_memory_range_base) ||
-                ((SYS_ADDR_WIDTH'(reg2hw.dst_addr_lo.q) +
-                  SYS_ADDR_WIDTH'(reg2hw.chunk_data_size.q)) >
-                  SYS_ADDR_WIDTH'(control_q.enabled_memory_range_limit)))) begin
+              outside_enabled_range(dst_range_start, dst_range_size,
+                                    control_q.enabled_memory_range_base,
+                                    control_q.enabled_memory_range_limit)) begin
             next_error[DmaDstAddrErr] = 1'b1;
           end
-
-          // If data from the OT internal memory is transferred  to the SOC system bus or the
-          // control bus, we must check if the source address range falls into the
-          // DMA enabled memory region.
           if ((dst_asid inside {SocControlAddr, SocSystemAddr}) && (src_asid == OtInternalAddr) &&
-                // Out-of-bound check
-                ((reg2hw.src_addr_lo.q > control_q.enabled_memory_range_limit) ||
-                (reg2hw.src_addr_lo.q < control_q.enabled_memory_range_base)   ||
-                ((SYS_ADDR_WIDTH'(reg2hw.src_addr_lo.q) +
-                  SYS_ADDR_WIDTH'(reg2hw.chunk_data_size.q)) >
-                  SYS_ADDR_WIDTH'(control_q.enabled_memory_range_limit)))) begin
+              outside_enabled_range(src_range_start, src_range_size,
+                                    control_q.enabled_memory_range_base,
+                                    control_q.enabled_memory_range_limit)) begin
             next_error[DmaSrcAddrErr] = 1'b1;
           end
 
@@ -1596,6 +1635,14 @@ module dma
                   prim_mubi_pkg::mubi4_t'(reg2hw.range_regwen.q)) &&
                   (reg2hw.enabled_memory_range_base.qe ||
                    reg2hw.enabled_memory_range_limit.qe))
+
+  // Every payload request moves at least one byte of the transfer and of the chunk, because the
+  // byte enables of a request without bytes left would still select data. Compare the counters
+  // directly: the subtraction behind `remaining_bytes` wraps once the count exceeds the size.
+  `ASSERT(ReqHasBytesLeft_A,
+          ctrl_state_q inside {DmaSendRead, DmaSendWrite} |->
+          transfer_byte_q < reg2hw.total_data_size.q &&
+          chunk_byte_q < reg2hw.chunk_data_size.q)
 
   // Alert assertion for sparse FSM.
   `ASSERT_PRIM_FSM_ERROR_TRIGGER_ALERT(CtrlStateFsmCheck_A, aff_ctrl_state_q, alert_tx_o[0])

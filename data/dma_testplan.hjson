@@ -6,7 +6,9 @@
     import_testplans: ["hw/dv/tools/dvsim/testplans/csr_testplan.hjson",
                        "hw/dv/tools/dvsim/testplans/alert_test_testplan.hjson",
                        "hw/dv/tools/dvsim/testplans/intr_test_testplan.hjson",
-                       "hw/dv/tools/dvsim/testplans/tl_device_access_types_testplan.hjson"]
+                       "hw/dv/tools/dvsim/testplans/tl_device_access_types_testplan.hjson",
+                       "hw/dv/tools/dvsim/testplans/stress_all_with_reset_testplan.hjson",
+                       "dma_sec_cm_testplan.hjson"]
     testpoints: [
       //--------------------------------------------------------------------
       // Tests for DMA DUT 'memory-to-memory' and 'hardware handshake' modes
@@ -303,14 +305,31 @@
               - Configure DMA with total transfer width and transaction size
               - Enable 'hardware handshake' mode and direction randomly
               - Start DMA operation
-              - Wait for interrupt assertion if INTR_ENABLE.int_enable is set else poll for STATUS.abort bit
+              - Wait for interrupt assertion if INTR_ENABLE.int_enable is set else poll for STATUS.error bit
 
               Checking:
-              - Check if STATUS.aborted bit is set (This indicates DMA operation is aborted)
-              - Check if DMA generates an alert
+              - Check if STATUS.error bit is set and ERROR_CODE reports the source or destination address error
+              - Check that the DMA operation moves no data
               '''
         stage: V2S
         tests: ["dma_generic_stress", "dma_handshake_stress", "dma_mem_enabled"]
+      }
+      {
+        name: dma_oversize_transfer
+        desc: '''
+              Test that the DMA controller rejects each total size that its byte counters would wrap before reaching
+
+              Stimulus:
+              - Configure a valid memory-to-memory transfer with 2 or 4 bytes per transaction
+              - Raise TOTAL_DATA_SIZE above 2^32 minus the number of bytes per transaction, to each such size in turn
+              - Start DMA operation
+
+              Checking:
+              - Check that the DMA controller requests no data
+              - Check that STATUS.error is set and ERROR_CODE reports only size_error
+              '''
+        stage: V2
+        tests: ["dma_oversize_transfer"]
       }
       {
         name: dma_config_lock
